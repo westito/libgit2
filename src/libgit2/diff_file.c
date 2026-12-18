@@ -364,17 +364,18 @@ static int diff_file_content_load_workdir_file(
 			GIT_FILTER_TO_ODB, GIT_FILTER_ALLOW_UNSAFE)) < 0)
 		goto cleanup;
 
-	/* if there are no filters, try to mmap the file */
-	if (fl == NULL) {
-		if (!(error = git_futils_mmap_ro(
-				&fc->map, fd, 0, (size_t)fc->file->size))) {
-			fc->flags |= GIT_DIFF_FLAG__UNMAP_DATA;
-			goto cleanup;
-		}
-
-		/* if mmap failed, fall through to try readbuffer below */
-		git_error_clear();
-	}
+	/*
+	 * PATCH: Skip mmap for workdir files to prevent SIGBUS crashes.
+	 *
+	 * When a concurrent process (build tool, editor, etc.) truncates or
+	 * deletes a file while libgit2 has it mmap'd, reading past the new
+	 * EOF causes SIGBUS (EXC_BAD_ACCESS). Using read() instead is safe:
+	 * it returns the data available at read time without risk of SIGBUS.
+	 * Performance impact is negligible for source code files.
+	 *
+	 * Original code attempted: git_futils_mmap_ro() with fallback to
+	 * git_futils_readbuffer_fd(). We now always use the fallback.
+	 */
 
 	if (!(error = git_futils_readbuffer_fd(&raw, fd, (size_t)fc->file->size))) {
 		git_str out = GIT_STR_INIT;
